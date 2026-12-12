@@ -1,0 +1,19 @@
+[package]
+name = "aw-watcher-herdr"
+version = "0.1.0"
+edition = "2021"
+description = "ActivityWatch watcher for Herdr desktop app focus and multi-agent concurrency state"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/Lysanleo/aw-watcher-herdr"
+homepage = "https://github.com/Lysanleo/aw-watcher-herdr"
+keywords = ["activitywatch", "herdr", "time-tracking", "watcher", "agents"]
+categories = ["command-line-utilities"]
+
+[dependencies]
+aw-client-rust = { git = "https://github.com/ActivityWatch/aw-server-rust.git", rev = "ca5c5669297042cab313438660e946db4c79a8af" }
+aw-models = { git = "https://github.com/ActivityWatch/aw-server-rust.git", rev = "ca5c5669297042cab313438660e946db4c79a8af" }
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
