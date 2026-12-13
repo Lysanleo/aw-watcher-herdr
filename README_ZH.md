@@ -109,15 +109,33 @@ aw-watcher-herdr --host 127.0.0.1 --port 5600 --poll-time 2
 ### Home Manager 配置示例
 
 ```nix
-services.activitywatch.watchers.herdr = {
-  package = pkgs.aw-watcher-herdr;
-  executable = "aw-watcher-herdr";
-  extraOptions = [
-    "--poll-time"
-    "2"
-  ];
+services.activitywatch = {
+  settings.custom_static = {
+    aw-watcher-herdr = "${inputs.aw-watcher-herdr.packages.${pkgs.stdenv.hostPlatform.system}.default}/share/aw-watcher-herdr/visualization";
+  };
+  watchers.herdr = {
+    package = inputs.aw-watcher-herdr.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    executable = "aw-watcher-herdr";
+    extraOptions = [
+      "--poll-time"
+      "2"
+    ];
+  };
 };
 ```
+
+### 自定义视图（Custom Visualization）
+
+`visualization/index.html` 是零外部依赖的 ActivityWatch 自定义可视化页面，展示 Herdr 停留时长、干等 `working` 占比、并发曲线、接管延迟、焦虑轮询次数与等待期逃逸去向。
+
+在 `aw-server-rust` 的 `config.toml` 中挂载：
+
+```toml
+[custom_static]
+aw-watcher-herdr = "/path/to/aw-watcher-herdr/visualization"
+```
+
+然后在 ActivityWatch 网页端：**Activity → Edit View → Add Visualization → Custom Visualization**，填入 `aw-watcher-herdr` 即可。
 
 ## 本地开发
 

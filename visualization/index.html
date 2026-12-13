@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Herdr Activity</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --card: #f6f8fa;
+    --border: #d0d7de;
+    --text: #1f2328;
+    --muted: #656d76;
+    --idle: #2da44e;
+    --blocked: #d29922;
+    --working: #0969da;
+    --none: #8c959f;
+    --accent: #0969da;
+  }
+  :root.dark {
+    --bg: #0d1117;
+    --card: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --idle: #3fb950;
+    --blocked: #d29922;
+    --working: #58a6ff;
+    --none: #6e7681;
+    --accent: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 2px 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 13px;
+    color: var(--text);
+    background: transparent;
+    line-height: 1.4;
+  }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .kpi {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+    min-width: 0;
+  }
+  .kpi-label, .kpi-sub {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kpi-val { font-size: 15px; font-weight: 600; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .axis-x {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 3px;
+    font-variant-numeric: tabular-nums;
+  }
+  .section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  .section:last-child { margin-bottom: 0; }
+  .section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  .tabs { display: flex; gap: 4px; }
+  .tab {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .tab.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .bar-row { margin-bottom: 7px; }
+  .bar-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    margin-bottom: 3px;
+  }
+  .bar-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bar-dur { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .bar-track {
+    height: 8px;
+    background: var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+    display: flex;
+  }
+  .seg-idle { background: var(--idle); }
+  .seg-blocked { background: var(--blocked); }
+  .seg-working { background: var(--working); }
+  .seg-none { background: var(--none); }
+  .legend {
+    display: flex;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 6px;
+  }
+  .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 4px;
+  }
+  .empty { color: var(--muted); padding: 12px 0; text-align: center; }
+  svg.chart { width: 100%; height: 110px; display: block; }
+  .escape-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .escape-row:last-child { border-bottom: none; }
+</style>
+</head>
+<body>
+<div id="app"><div class="empty">Loading Herdr activity...</div></div>
+
+<script>
+(function () {
+  function syncTheme() {
+    let dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    try {
+      if (window.parent && window.parent !== window) {
+        const bg = window.parent.getComputedStyle(window.parent.document.body).backgroundColor;
+        const m = bg && bg.match(/\d+/g);
+        if (m && m.length >= 3) {
+          const lum = 0.299 * +m[0] + 0.587 * +m[1] + 0.114 * +m[2];
+          dark = lum < 128;
+        }
+      }
+    } catch (_) {}
+    document.documentElement.classList.toggle("dark", dark);
+  }
+  function resizeHostFrame() {
+    try {
+      const fe = window.frameElement;
+      if (!fe) return;
+      fe.style.width = "100%";
+      fe.style.display = "block";
+      fe.style.border = "0";
+      fe.setAttribute("scrolling", "no");
+      document.documentElement.style.overflow = "hidden";
+      const app = document.getElementById("app");
+      const h = app ? Math.ceil(app.getBoundingClientRect().height) : document.body.offsetHeight;
+      if (h > 0) fe.style.height = `${h + 10}px`;
+    } catch (_) {}
+  }
+  syncTheme();
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(resizeHostFrame).observe(document.documentElement);
+  }
+  window.addEventListener("resize", resizeHostFrame);
+
+  const origin = window.location.origin;
+  const isZh = (() => {
+    const q = new URLSearchParams(window.location.search).get("lang");
+    if (q) return q.toLowerCase().startsWith("zh");
+    return (navigator.language || "").toLowerCase().startsWith("zh");
+  })();
+  const L = isZh
+    ? {
+        focus: "Herdr 停留",
+        waiting: "干等 (working)",
+        ofFocus: "占停留",
+        concurrency: "并发 Agent",
+        avg: "均值",
+        peak: "峰值",
+        latency: "接管延迟",
+        handoffs: "次接管",
+        polls: "焦虑轮询 (<15s)",
+        pollsSub: "working 短暂切入",
+        topSpaces: "Herdr 工作区排行",
+        topSessions: "Herdr 会话排行",
+        spaces: "工作区",
+        sessions: "会话",
+        concTitle: "Agent 并发趋势",
+        escapeTitle: "等待期逃逸去向（working 时切走）",
+        noEscape: "当前时间段内未检测到等待期逃逸。",
+        noFocus: "当前时间段内无 Herdr 焦点记录。",
+        noConc: "当前时间段内无并发状态记录。",
+        noBuckets: "未找到 Herdr 桶：",
+        loadErr: "加载 Herdr 视图失败：",
+      }
+    : {
+        focus: "Herdr Focus",
+        waiting: "Waiting (working)",
+        ofFocus: "of focus",
+        concurrency: "Concurrency",
+        avg: "avg",
+        peak: "peak",
+        latency: "Takeover Latency",
+        handoffs: "handoffs",
+        polls: "Brief Polls (<15s)",
+        pollsSub: "working check-ins",
+        topSpaces: "Top Herdr Workspaces",
+        topSessions: "Top Herdr Sessions",
+        spaces: "Spaces",
+        sessions: "Sessions",
+        concTitle: "Agent Concurrency Over Time",
+        escapeTitle: "Wait-Escape Destinations (left while working)",
+        noEscape: "No wait-escape transitions detected.",
+        noFocus: "No Herdr focus events in range.",
+        noConc: "No concurrency state events in range.",
+        noBuckets: "No Herdr buckets found for host ",
+        loadErr: "Failed to load Herdr view: ",
+      };
+
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.round(sec));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+
+  function esc(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  async function apiJson(path) {
+    const res = await fetch(origin + path);
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    return res.json();
+  }
+
+  function findBucket(buckets, prefix, hostname) {
+    const exact = `${prefix}_${hostname}`;
+    if (buckets[exact]) return exact;
+    const syncedSuffix = `-synced-from-${hostname}`;
+    const synced = Object.keys(buckets).find(
+      (id) => id.startsWith(prefix) && id.endsWith(syncedSuffix)
+    );
+    if (synced) return synced;
+    return Object.keys(buckets).find((id) => id.startsWith(prefix)) || null;
+  }
+
+  async function fetchEvents(bucketId, start, end) {
+    if (!bucketId) return [];
+    const qs = new URLSearchParams({ start, end, limit: "-1" });
+    const events = await apiJson(`/api/0/buckets/${encodeURIComponent(bucketId)}/events?${qs}`);
+    return events
+      .map((e) => ({
+        t: Date.parse(e.timestamp),
+        d: Number(e.duration) || 0,
+        end: Date.parse(e.timestamp) + (Number(e.duration) || 0) * 1000,
+        data: e.data || {},
+      }))
+      .sort((a, b) => a.t - b.t);
+  }
+
+  function computeMetrics(focusEvents, stateEvents, windowEvents, webEvents) {
+    let totalSec = 0;
+    let workingSec = 0;
+    let pollingCount = 0;
+    const bySpace = new Map();
+    const bySession = new Map();
+
+    for (const ev of focusEvents) {
+      const dur = ev.d;
+      if (dur <= 0) continue;
+      totalSec += dur;
+      const st = ev.data.status || "none";
+      if (st === "working") {
+        workingSec += dur;
+        if (dur < 15) pollingCount += 1;
+      }
+
+      const spaceKey = `${ev.data.space_name || "unknown"}${
+        ev.data.machine && ev.data.machine !== "local" ? ` (${ev.data.machine})` : ""
+      }`;
+      const sessionKey = `${ev.data.space_name || "?"} / ${ev.data.tab_name || "?"} · ${
+        ev.data.app || "shell"
+      }`;
+
+      for (const [map, key] of [
+        [bySpace, spaceKey],
+        [bySession, sessionKey],
+      ]) {
+        if (!map.has(key)) {
+          map.set(key, { name: key, total: 0, idle: 0, blocked: 0, working: 0, none: 0 });
+        }
+        const rec = map.get(key);
+        rec.total += dur;
+        if (st === "idle" || st === "done") rec.idle += dur;
+        else if (st === "blocked") rec.blocked += dur;
+        else if (st === "working") rec.working += dur;
+        else rec.none += dur;
+      }
+    }
+
+    // Concurrency stats & pending attention timestamps for takeover latency
+    let stateTotalSec = 0;
+    let weightedConc = 0;
+    let peakConc = 0;
+    const pendingSince = new Map(); // terminal -> first timestamp of blocked/done
+    const latencies = [];
+
+    // Build quick lookup of focus intervals per terminal
+    const focusByTerm = new Map();
+    for (const ev of focusEvents) {
+      const term = ev.data.terminal;
+      if (!term) continue;
+      if (!focusByTerm.has(term)) focusByTerm.set(term, []);
+      focusByTerm.get(term).push(ev);
+    }
+
+    for (const ev of stateEvents) {
+      const w = Number(ev.data.working_count) || 0;
+      const b = Number(ev.data.blocked_count) || 0;
+      const conc = w + b;
+      if (conc > peakConc) peakConc = conc;
+      if (ev.d > 0) {
+        stateTotalSec += ev.d;
+        weightedConc += conc * ev.d;
+      }
+
+      const agents = Array.isArray(ev.data.agents) ? ev.data.agents : [];
+      const currentWaiting = new Set();
+      for (const a of agents) {
+        if (a.status === "blocked" || a.status === "done") {
+          currentWaiting.add(a.terminal);
+          if (!pendingSince.has(a.terminal)) {
+            pendingSince.set(a.terminal, ev.t);
+          }
+        }
+      }
+      for (const [term, since] of [...pendingSince.entries()]) {
+        if (!currentWaiting.has(term)) {
+          const list = focusByTerm.get(term) || [];
+          const hit = list.find((f) => f.t >= since - 2000 && f.t <= ev.t + 10000);
+          if (hit) {
+            latencies.push(Math.max(0, (hit.t - since) / 1000));
+          }
+          pendingSince.delete(term);
+        }
+      }
+    }
+
+    latencies.sort((a, b) => a - b);
+    const medianLatency =
+      latencies.length > 0 ? latencies[Math.floor(latencies.length / 2)] : null;
+    const avgConc = stateTotalSec > 0 ? weightedConc / stateTotalSec : 0;
+
+    // Wait-escape destinations: when leaving a `working` Herdr focus to another app
+    const escapes = new Map();
+    for (const ev of focusEvents) {
+      if (ev.data.status !== "working") continue;
+      const leaveAt = ev.end;
+      const nextWin = windowEvents.find(
+        (w) =>
+          w.t >= leaveAt - 2000 &&
+          w.t <= leaveAt + 6000 &&
+          !String(w.data.app || "").toLowerCase().includes("herdr") &&
+          w.d >= 5
+      );
+      if (!nextWin) continue;
+      let label = nextWin.data.app || "unknown";
+      if (/chrome|firefox|zen|brave|edge/i.test(label) && webEvents.length) {
+        const webHit = webEvents.find(
+          (wb) => wb.t >= nextWin.t - 3000 && wb.t <= nextWin.end + 2000
+        );
+        if (webHit && webHit.data.url) {
+          try {
+            label = new URL(webHit.data.url).hostname || label;
+          } catch (_) {}
+        }
+      }
+      if (!escapes.has(label)) escapes.set(label, { name: label, count: 0, dur: 0 });
+      const rec = escapes.get(label);
+      rec.count += 1;
+      rec.dur += nextWin.d;
+    }
+
+    return {
+      totalSec,
+      workingSec,
+      workingPct: totalSec > 0 ? Math.round((workingSec / totalSec) * 100) : 0,
+      avgConc,
+      peakConc,
+      medianLatency,
+      latencyCount: latencies.length,
+      pollingCount,
+      spaces: [...bySpace.values()].sort((a, b) => b.total - a.total).slice(0, 12),
+      sessions: [...bySession.values()].sort((a, b) => b.total - a.total).slice(0, 12),
+      escapes: [...escapes.values()].sort((a, b) => b.dur - a.dur).slice(0, 6),
+    };
+  }
+
+  function renderConcurrencySvg(stateEvents, startMs, endMs) {
+    if (!stateEvents.length || endMs <= startMs) {
+      return '<div class="empty">No concurrency state events in range.</div>';
+    }
+    const W = 600;
+    const H = 88;
+    const maxY = Math.max(
+      2,
+      ...stateEvents.map((e) => (Number(e.data.working_count) || 0) + (Number(e.data.blocked_count) || 0))
+    );
+    const xOf = (t) => ((Math.min(endMs, Math.max(startMs, t)) - startMs) / (endMs - startMs)) * W;
+    const yOf = (v) => H - (v / maxY) * (H - 4);
+
+    let workPath = "";
+    let totalPath = "";
+    for (const ev of stateEvents) {
+      const w = Number(ev.data.working_count) || 0;
+      const b = Number(ev.data.blocked_count) || 0;
+      const x1 = xOf(ev.t).toFixed(1);
+      const x2 = xOf(ev.end).toFixed(1);
+      const yw = yOf(w).toFixed(1);
+      const yt = yOf(w + b).toFixed(1);
+      const y0 = H.toFixed(1);
+      workPath += `M${x1},${y0} L${x1},${yw} L${x2},${yw} L${x2},${y0} Z `;
+      if (b > 0) {
+        totalPath += `M${x1},${yw} L${x1},${yt} L${x2},${yt} L${x2},${yw} Z `;
+      }
+    }
+
+    const spanMs = endMs - startMs;
+    const showDate = spanMs >= 20 * 3600 * 1000;
+    const fmtTick = (ms) => {
+      const d = new Date(ms);
+      const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      return showDate ? `${d.getMonth() + 1}/${d.getDate()} ${hm}` : hm;
+    };
+
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <line x1="0" y1="${H - 0.5}" x2="${W}" y2="${H - 0.5}" stroke="var(--border)" />
+      <path d="${workPath}" fill="var(--working)" fill-opacity="0.55" />
+      <path d="${totalPath}" fill="var(--blocked)" fill-opacity="0.75" />
+    </svg>
+    <div class="axis-x">
+      <span>${fmtTick(startMs)}</span>
+      <span>${fmtTick(startMs + spanMs / 2)}</span>
+      <span>${fmtTick(endMs)}</span>
+    </div>`;
+  }
+
+  function renderBars(rows) {
+    if (!rows.length) return '<div class="empty">No Herdr focus events in range.</div>';
+    const max = rows[0].total || 1;
+    return rows
+      .map((r) => {
+        const w = (v) => ((v / max) * 100).toFixed(2);
+        return `<div class="bar-row">
+          <div class="bar-meta">
+            <span class="bar-name" title="${esc(r.name)}">${esc(r.name)}</span>
+            <span class="bar-dur">${fmtDur(r.total)}</span>
+          </div>
+          <div class="bar-track">
+            <div class="seg-idle" style="width:${w(r.idle)}%"></div>
+            <div class="seg-blocked" style="width:${w(r.blocked)}%"></div>
+            <div class="seg-working" style="width:${w(r.working)}%"></div>
+            <div class="seg-none" style="width:${w(r.none)}%"></div>
+          </div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  async function init() {
+    const root = document.getElementById("app");
+    try {
+      const params = new URLSearchParams(window.location.search);
+      let hostname = params.get("hostname");
+      let start = params.get("start");
+      let end = params.get("end");
+
+      if (!hostname) {
+        const info = await apiJson("/api/0/info");
+        hostname = info.hostname;
+      }
+      if (!start || !end) {
+        const now = new Date();
+        end = now.toISOString();
+        start = new Date(now.getTime() - 24 * 3600 * 1000).toISOString();
+      }
+
+      const buckets = await apiJson("/api/0/buckets/");
+      const focusBucket = findBucket(buckets, "aw-watcher-herdr-focus", hostname);
+      const stateBucket = findBucket(buckets, "aw-watcher-herdr-state", hostname);
+      const windowBucket = findBucket(buckets, "aw-watcher-window", hostname);
+      const webBucket = findBucket(buckets, "aw-watcher-web", hostname);
+
+      if (!focusBucket && !stateBucket) {
+        root.innerHTML = `<div class="empty">No Herdr buckets found for host <b>${esc(
+          hostname
+        )}</b>.</div>`;
+        return;
+      }
+
+      const [focusEvents, stateEvents, windowEvents, webEvents] = await Promise.all([
+        fetchEvents(focusBucket, start, end),
+        fetchEvents(stateBucket, start, end),
+        fetchEvents(windowBucket, start, end),
+        fetchEvents(webBucket, start, end),
+      ]);
+
+      const m = computeMetrics(focusEvents, stateEvents, windowEvents, webEvents);
+      let mode = "spaces";
+
+      function paint() {
+        const rows = mode === "spaces" ? m.spaces : m.sessions;
+        const escapeHtml = m.escapes.length
+          ? m.escapes
+              .map(
+                (e) =>
+                  `<div class="escape-row"><span>${esc(e.name)}</span><span class="bar-dur">${
+                    e.count
+                  }x · ${fmtDur(e.dur)}</span></div>`
+              )
+              .join("")
+          : `<div class="empty">${L.noEscape}</div>`;
+
+        root.innerHTML = `
+          <div class="kpis">
+            <div class="kpi">
+              <div class="kpi-label">${L.focus}</div>
+              <div class="kpi-val">${fmtDur(m.totalSec)}</div>
+              <div class="kpi-sub" title="${esc(hostname)}">${esc(hostname)}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">${L.waiting}</div>
+              <div class="kpi-val">${fmtDur(m.workingSec)}</div>
+              <div class="kpi-sub">${m.workingPct}% ${L.ofFocus}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">${L.concurrency}</div>
+              <div class="kpi-val">${m.avgConc.toFixed(1)} ${L.avg}</div>
+              <div class="kpi-sub">${L.peak} ${m.peakConc}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">${L.latency}</div>
+              <div class="kpi-val">${
+                m.medianLatency !== null ? fmtDur(m.medianLatency) : "—"
+              }</div>
+              <div class="kpi-sub">${m.latencyCount} ${L.handoffs}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">${L.polls}</div>
+              <div class="kpi-val">${m.pollingCount}</div>
+              <div class="kpi-sub">${L.pollsSub}</div>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-head">
+              <span>${mode === "spaces" ? L.topSpaces : L.topSessions}</span>
+              <div class="tabs">
+                <button class="tab ${mode === "spaces" ? "active" : ""}" data-mode="spaces">${L.spaces}</button>
+                <button class="tab ${mode === "sessions" ? "active" : ""}" data-mode="sessions">${L.sessions}</button>
+              </div>
+            </div>
+            ${renderBars(rows)}
+            <div class="legend">
+              <span><i class="dot" style="background:var(--idle)"></i>idle/done</span>
+              <span><i class="dot" style="background:var(--blocked)"></i>blocked</span>
+              <span><i class="dot" style="background:var(--working)"></i>working</span>
+              <span><i class="dot" style="background:var(--none)"></i>shell</span>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-head">
+              <span>${L.concTitle}</span>
+              <span class="kpi-sub">working + blocked</span>
+            </div>
+            ${renderConcurrencySvg(stateEvents, Date.parse(start), Date.parse(end))}
+          </div>
+
+          <div class="section">
+            <div class="section-head">
+              <span>${L.escapeTitle}</span>
+            </div>
+            ${escapeHtml}
+          </div>
+        `;
+
+        root.querySelectorAll(".tab").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            mode = btn.dataset.mode;
+            paint();
+          });
+        });
+        resizeHostFrame();
+      }
+
+      paint();
+    } catch (err) {
+      root.innerHTML = `<div class="empty">Failed to load Herdr view: ${esc(err.message)}</div>`;
+    }
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

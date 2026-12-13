@@ -32,6 +32,11 @@ rustPlatform.buildRustPackage {
     };
   };
 
+  postInstall = ''
+    install -Dm644 visualization/index.html \
+      "$out/share/aw-watcher-herdr/visualization/index.html"
+  '';
+
   meta = {
     description = "ActivityWatch watcher for Herdr desktop app focus and multi-agent concurrency state";
     homepage = "https://github.com/Lysanleo/aw-watcher-herdr";

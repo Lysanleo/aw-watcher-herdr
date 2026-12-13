@@ -109,15 +109,33 @@ aw-watcher-herdr --host 127.0.0.1 --port 5600 --poll-time 2
 ### Home Manager Example
 
 ```nix
-services.activitywatch.watchers.herdr = {
-  package = pkgs.aw-watcher-herdr;
-  executable = "aw-watcher-herdr";
-  extraOptions = [
-    "--poll-time"
-    "2"
-  ];
+services.activitywatch = {
+  settings.custom_static = {
+    aw-watcher-herdr = "${inputs.aw-watcher-herdr.packages.${pkgs.stdenv.hostPlatform.system}.default}/share/aw-watcher-herdr/visualization";
+  };
+  watchers.herdr = {
+    package = inputs.aw-watcher-herdr.packages.${pkgs.stdenv.hostPlatform.system}.default;
+    executable = "aw-watcher-herdr";
+    extraOptions = [
+      "--poll-time"
+      "2"
+    ];
+  };
 };
 ```
+
+### Custom Visualization
+
+`visualization/index.html` is a zero-dependency ActivityWatch custom visualization showing Herdr focus time, waiting-on-`working` ratio, concurrency curve, takeover latency, brief polling count, and wait-escape destinations.
+
+Add it to `aw-server-rust`'s `config.toml`:
+
+```toml
+[custom_static]
+aw-watcher-herdr = "/path/to/aw-watcher-herdr/visualization"
+```
+
+Then in ActivityWatch WebUI: **Activity → Edit View → Add Visualization → Custom Visualization**, and enter `aw-watcher-herdr`.
 
 ## Development
 
