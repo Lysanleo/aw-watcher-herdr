@@ -321,7 +321,17 @@
         [bySession, sessionKey],
       ]) {
         if (!map.has(key)) {
-          map.set(key, { name: key, total: 0, idle: 0, blocked: 0, working: 0, none: 0 });
+          map.set(key, {
+            name: key,
+            total: 0,
+            idle: 0,
+            blocked: 0,
+            working: 0,
+            none: 0,
+            titles: new Map(),
+            terminal: ev.data.terminal || "",
+            folder: ev.data.folder || "",
+          });
         }
         const rec = map.get(key);
         rec.total += dur;
@@ -329,6 +339,11 @@
         else if (st === "blocked") rec.blocked += dur;
         else if (st === "working") rec.working += dur;
         else rec.none += dur;
+        const stitle = String(ev.data.session_title || "").trim();
+        if (stitle) {
+          rec.titles.set(stitle, (rec.titles.get(stitle) || 0) + dur);
+        }
+        if (ev.data.terminal && !rec.terminal) rec.terminal = ev.data.terminal;
       }
     }
 
@@ -480,14 +495,32 @@
   }
 
   function renderBars(rows) {
-    if (!rows.length) return '<div class="empty">No Herdr focus events in range.</div>';
+    if (!rows.length) return `<div class="empty">${L.noFocus}</div>`;
     const max = rows[0].total || 1;
     return rows
       .map((r) => {
         const w = (v) => ((v / max) * 100).toFixed(2);
-        return `<div class="bar-row">
+        const topTitles = r.titles
+          ? [...r.titles.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
+          : [];
+        const tipLines = [r.name];
+        if (topTitles.length) {
+          for (const [t, d] of topTitles) {
+            tipLines.push(`${t} (${fmtDur(d)})`);
+          }
+        } else if (r.terminal || r.folder) {
+          tipLines.push([r.terminal, r.folder].filter(Boolean).join(" · "));
+        }
+        const parts = [];
+        if (r.idle > 0) parts.push(`idle/done ${fmtDur(r.idle)}`);
+        if (r.blocked > 0) parts.push(`blocked ${fmtDur(r.blocked)}`);
+        if (r.working > 0) parts.push(`working ${fmtDur(r.working)}`);
+        if (r.none > 0) parts.push(`shell ${fmtDur(r.none)}`);
+        if (parts.length) tipLines.push(parts.join(" · "));
+        const tip = tipLines.join("\n");
+        return `<div class="bar-row" title="${esc(tip)}">
           <div class="bar-meta">
-            <span class="bar-name" title="${esc(r.name)}">${esc(r.name)}</span>
+            <span class="bar-name">${esc(r.name)}</span>
             <span class="bar-dur">${fmtDur(r.total)}</span>
           </div>
           <div class="bar-track">

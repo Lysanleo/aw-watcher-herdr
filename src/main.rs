@@ -36,6 +36,10 @@ struct Args {
     #[arg(long, default_value = "herdr-app")]
     herdr_app: String,
 
+    /// Path or executable name for `herdr-core` (`hc`), used to fetch live session titles.
+    #[arg(long, default_value = "herdr-core")]
+    herdr_core: String,
+
     /// Window watcher bucket ID used to verify that Herdr is the active OS window.
     #[arg(long)]
     window_bucket: Option<String>,
@@ -101,6 +105,41 @@ struct HerdrTerminal {
     name: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct HerdrCoreTerminalInfo {
+    title: Option<String>,
+    status: Option<HerdrCoreStatus>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HerdrCoreStatus {
+    title: Option<String>,
+}
+
+fn fetch_session_title(herdr_core: &str, terminal: &str) -> String {
+    if terminal.is_empty() {
+        return String::new();
+    }
+    let Ok(output) = Command::new(herdr_core)
+        .args(["get", terminal, "--json"])
+        .output()
+    else {
+        return String::new();
+    };
+    if !output.status.success() {
+        return String::new();
+    }
+    let Ok(info) = serde_json::from_slice::<HerdrCoreTerminalInfo>(&output.stdout) else {
+        return String::new();
+    };
+    info.status
+        .and_then(|s| s.title)
+        .filter(|s| !s.trim().is_empty())
+        .or(info.title)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
 #[derive(Debug, Serialize, PartialEq, Eq)]
 struct ActiveAgentSummary {
     terminal: String,
@@ -133,7 +172,11 @@ fn run_herdr_json<T: for<'de> Deserialize<'de>>(
         .map_err(|err| format!("failed to parse `{herdr_app} {subcommand}` JSON: {err}"))
 }
 
-fn build_focus_data(status: &HerdrStatus, ls: &HerdrLs) -> Option<Map<String, Value>> {
+fn build_focus_data(
+    status: &HerdrStatus,
+    ls: &HerdrLs,
+    session_title: &str,
+) -> Option<Map<String, Value>> {
     let space = status
         .space
         .as_deref()
@@ -203,6 +246,7 @@ fn build_focus_data(status: &HerdrStatus, ls: &HerdrLs) -> Option<Map<String, Va
     data.insert("terminal".to_string(), json!(terminal_addr));
     data.insert("app".to_string(), json!(app));
     data.insert("status".to_string(), json!(agent_status));
+    data.insert("session_title".to_string(), json!(session_title));
     Some(data)
 }
 
@@ -327,7 +371,14 @@ fn main() {
                 run_herdr_json::<HerdrLs>(&args.herdr_app, "ls"),
             ) {
                 (Ok(status), Ok(ls)) => {
-                    let focus = build_focus_data(&status, &ls);
+                    let preview_focus = build_focus_data(&status, &ls, "");
+                    let term = preview_focus
+                        .as_ref()
+                        .and_then(|f| f.get("terminal"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let session_title = fetch_session_title(&args.herdr_core, term);
+                    let focus = build_focus_data(&status, &ls, &session_title);
                     let state = build_state_data(&ls);
                     println!(
                         "{}",
@@ -392,10 +443,19 @@ fn main() {
                     );
 
                 if should_send_focus {
-                    if let Some(focus_data) = build_focus_data(&status, &ls) {
-                        let focus_event = make_event(focus_data);
-                        if let Err(err) = client.heartbeat(&focus_bucket, &focus_event, pulsetime) {
-                            eprintln!("[{CLIENT_NAME}] failed to send focus heartbeat: {err}");
+                    if let Some(preview) = build_focus_data(&status, &ls, "") {
+                        let term = preview
+                            .get("terminal")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let session_title = fetch_session_title(&args.herdr_core, term);
+                        if let Some(focus_data) = build_focus_data(&status, &ls, &session_title) {
+                            let focus_event = make_event(focus_data);
+                            if let Err(err) =
+                                client.heartbeat(&focus_bucket, &focus_event, pulsetime)
+                            {
+                                eprintln!("[{CLIENT_NAME}] failed to send focus heartbeat: {err}");
+                            }
                         }
                     }
                 }
@@ -495,12 +555,13 @@ mod tests {
             agent: Some("t3t".to_string()),
         };
 
-        let data = build_focus_data(&status, &ls).expect("focus data");
+        let data = build_focus_data(&status, &ls, "Fix aw-sync packaging").expect("focus data");
         assert_eq!(data["title"], json!("dotfiles / 1 · opencode (working)"));
         assert_eq!(data["space_name"], json!("dotfiles"));
         assert_eq!(data["machine"], json!("local"));
         assert_eq!(data["terminal"], json!("t3t"));
         assert_eq!(data["status"], json!("working"));
+        assert_eq!(data["session_title"], json!("Fix aw-sync packaging"));
     }
 
     #[test]
@@ -513,7 +574,7 @@ mod tests {
             agent: None,
         };
 
-        let data = build_focus_data(&status, &ls).expect("focus data");
+        let data = build_focus_data(&status, &ls, "").expect("focus data");
         assert_eq!(data["title"], json!("dotfiles / 1 · shell"));
         assert_eq!(data["app"], json!("shell"));
         assert_eq!(data["status"], json!("none"));
