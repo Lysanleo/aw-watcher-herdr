@@ -41,9 +41,9 @@
   }
   .kpis {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-    gap: 8px;
-    margin-bottom: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 8px;
   }
   .kpi {
     background: var(--card);
@@ -261,28 +261,31 @@
       .replace(/"/g, "&quot;");
   }
 
-  async function apiJson(path) {
-    const res = await fetch(origin + path);
+  async function apiJson(path, opts) {
+    const res = await fetch(origin + path, opts);
     if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
     return res.json();
   }
 
   function findBucket(buckets, prefix, hostname) {
-    const exact = `${prefix}_${hostname}`;
-    if (buckets[exact]) return exact;
-    const syncedSuffix = `-synced-from-${hostname}`;
-    const synced = Object.keys(buckets).find(
-      (id) => id.startsWith(prefix) && id.endsWith(syncedSuffix)
+    if (hostname && hostname !== "@all") {
+      const exact = `${prefix}_${hostname}`;
+      if (buckets[exact]) return exact;
+      const syncedSuffix = `-synced-from-${hostname}`;
+      const synced = Object.keys(buckets).find(
+        (id) => id.startsWith(prefix) && id.endsWith(syncedSuffix)
+      );
+      if (synced) return synced;
+    }
+    return (
+      Object.keys(buckets).find((id) => id.startsWith(prefix) && !id.includes("-synced-from-")) ||
+      Object.keys(buckets).find((id) => id.startsWith(prefix)) ||
+      null
     );
-    if (synced) return synced;
-    return Object.keys(buckets).find((id) => id.startsWith(prefix)) || null;
   }
 
-  async function fetchEvents(bucketId, start, end) {
-    if (!bucketId) return [];
-    const qs = new URLSearchParams({ start, end, limit: "-1" });
-    const events = await apiJson(`/api/0/buckets/${encodeURIComponent(bucketId)}/events?${qs}`);
-    return events
+  function normalizeEvents(events) {
+    return (events || [])
       .map((e) => ({
         t: Date.parse(e.timestamp),
         d: Number(e.duration) || 0,
@@ -290,6 +293,29 @@
         data: e.data || {},
       }))
       .sort((a, b) => a.t - b.t);
+  }
+
+  async function fetchEvents(bucketId, start, end) {
+    if (!bucketId) return [];
+    const qs = new URLSearchParams({ start, end, limit: "-1" });
+    const events = await apiJson(`/api/0/buckets/${encodeURIComponent(bucketId)}/events?${qs}`);
+    return normalizeEvents(events);
+  }
+
+  async function fetchActiveFocusEvents(focusBucket, afkBucket, start, end) {
+    if (!focusBucket) return [];
+    if (!afkBucket) return fetchEvents(focusBucket, start, end);
+    const query = [
+      `events = query_bucket("${focusBucket}");`,
+      `not_afk = filter_keyvals(query_bucket("${afkBucket}"), "status", ["not-afk"]);`,
+      `RETURN = filter_period_intersect(events, not_afk);`,
+    ];
+    const res = await apiJson("/api/0/query/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query, timeperiods: [`${start}/${end}`] }),
+    });
+    return normalizeEvents(res[0] || []);
   }
 
   function computeMetrics(focusEvents, stateEvents, windowEvents, webEvents) {
@@ -368,7 +394,7 @@
       const b = Number(ev.data.blocked_count) || 0;
       const conc = w + b;
       if (conc > peakConc) peakConc = conc;
-      if (ev.d > 0) {
+      if (ev.d > 0 && conc > 0) {
         stateTotalSec += ev.d;
         weightedConc += conc * ev.d;
       }
@@ -542,7 +568,7 @@
       let start = params.get("start");
       let end = params.get("end");
 
-      if (!hostname) {
+      if (!hostname || hostname === "@all") {
         const info = await apiJson("/api/0/info");
         hostname = info.hostname;
       }
@@ -555,18 +581,22 @@
       const buckets = await apiJson("/api/0/buckets/");
       const focusBucket = findBucket(buckets, "aw-watcher-herdr-focus", hostname);
       const stateBucket = findBucket(buckets, "aw-watcher-herdr-state", hostname);
+      const afkBucket = findBucket(buckets, "aw-watcher-afk", hostname);
       const windowBucket = findBucket(buckets, "aw-watcher-window", hostname);
       const webBucket = findBucket(buckets, "aw-watcher-web", hostname);
+      const displayHost =
+        (focusBucket && buckets[focusBucket]?.hostname) ||
+        (stateBucket && buckets[stateBucket]?.hostname) ||
+        hostname;
 
       if (!focusBucket && !stateBucket) {
-        root.innerHTML = `<div class="empty">No Herdr buckets found for host <b>${esc(
-          hostname
-        )}</b>.</div>`;
+        root.innerHTML = `<div class="empty">${L.noBuckets}<b>${esc(displayHost)}</b>.</div>`;
+        resizeHostFrame();
         return;
       }
 
       const [focusEvents, stateEvents, windowEvents, webEvents] = await Promise.all([
-        fetchEvents(focusBucket, start, end),
+        fetchActiveFocusEvents(focusBucket, afkBucket, start, end),
         fetchEvents(stateBucket, start, end),
         fetchEvents(windowBucket, start, end),
         fetchEvents(webBucket, start, end),
@@ -593,16 +623,16 @@
             <div class="kpi">
               <div class="kpi-label">${L.focus}</div>
               <div class="kpi-val">${fmtDur(m.totalSec)}</div>
-              <div class="kpi-sub" title="${esc(hostname)}">${esc(hostname)}</div>
+              <div class="kpi-sub" title="${esc(displayHost)}">${esc(displayHost)}</div>
             </div>
             <div class="kpi">
               <div class="kpi-label">${L.waiting}</div>
               <div class="kpi-val">${fmtDur(m.workingSec)}</div>
-              <div class="kpi-sub">${m.workingPct}% ${L.ofFocus}</div>
+              <div class="kpi-sub">${m.workingPct}% ${L.ofFocus} · ${m.pollingCount}x &lt;15s</div>
             </div>
             <div class="kpi">
               <div class="kpi-label">${L.concurrency}</div>
-              <div class="kpi-val">${m.avgConc.toFixed(1)} ${L.avg}</div>
+              <div class="kpi-val">${m.avgConc > 0 ? m.avgConc.toFixed(1) : "0"} ${L.avg}</div>
               <div class="kpi-sub">${L.peak} ${m.peakConc}</div>
             </div>
             <div class="kpi">
@@ -611,11 +641,6 @@
                 m.medianLatency !== null ? fmtDur(m.medianLatency) : "—"
               }</div>
               <div class="kpi-sub">${m.latencyCount} ${L.handoffs}</div>
-            </div>
-            <div class="kpi">
-              <div class="kpi-label">${L.polls}</div>
-              <div class="kpi-val">${m.pollingCount}</div>
-              <div class="kpi-sub">${L.pollsSub}</div>
             </div>
           </div>
 
